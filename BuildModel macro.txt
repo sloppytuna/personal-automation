@@ -1,0 +1,452 @@
+Option Explicit
+' Builds the simple repo acceleration workbook.
+' Run Build once in a new workbook (or in the
+' workbook that holds the Data Model).
+' In the quoted text: ~ stands for a double quote,
+' @ for a facility tab name, | separates cells.
+Dim W As Worksheet, FT As String
+Dim LR As Long, GR As Long
+Dim NP As Long, Bad As String
+
+Sub Build()
+  Dim s As Variant
+  NP = 0: Bad = ""
+  For Each s In Array("DataModel", "Tape", _
+      "SOFR", "Fund", "Facility1", _
+      "Facility2", "Other", "Sens1", "Sens2")
+    Worksheets.Add(After:=Worksheets( _
+      Worksheets.Count)).Name = s
+  Next s
+  Application.Calculation = xlCalculationManual
+  DoTape
+  DoSofr
+  DoFund
+  Fac "Facility1", "Facility 1", 3, _
+    "0|0|0.05|0.05|0.1", _
+    "0|0|0.09|0.0925|0.095"
+  Fac "Facility2", "Facility 2", 4, _
+    "0.1|0.1|0.1|0.15|0.15", _
+    "0|0.08|0.085|0.09|0.095"
+  Fac "Other", "Other", 0, _
+    "0|0|0|0|0", _
+    "0|0|0|0|0"
+  Sens "Sens1", "Facility1", 3
+  Sens "Sens2", "Facility2", 4
+  Application.Calculation = xlCalculationAutomatic
+  ResetInputs
+  If Bad = "" And NP = 278 Then
+    MsgBox "Build OK"
+  Else
+    MsgBox "Check these lines:" & Bad & _
+      " / lines run: " & NP & " of 278"
+  End If
+End Sub
+
+Function Chk(s As String) As Long
+  Dim i As Long, c As Long
+  For i = 1 To Len(s)
+    If Mid(s, i, 1) <> " " Then
+      c = (c * 31 + Asc(Mid(s, i, 1))) Mod 65521
+    End If
+  Next i
+  Chk = c
+End Function
+
+Sub P(a As String, k As Long, t As String)
+  Dim r As Range, x As String
+  NP = NP + 1
+  If k > 0 And Chk(a & t) <> k Then
+    Bad = Bad & " " & W.Name & "!" & a
+  End If
+  x = Replace(a, "#", CStr(LR))
+  x = Replace(x, "%", CStr(GR))
+  Set r = W.Range(x)
+  x = Replace(t, "~", Chr(34))
+  x = Replace(x, "@", FT)
+  If InStr(t, "|") = 0 Then
+    r.Formula = x
+  ElseIf r.Rows.Count = 1 Then
+    r.Formula = Split(x, "|")
+  Else
+    r.Formula = Application.Transpose(Split(x, "|"))
+  End If
+End Sub
+
+Sub Fm(a As String, f As String)
+  On Error Resume Next
+  W.Range(a).NumberFormat = f
+End Sub
+
+Sub Look(inp As String, hdr As String)
+  On Error Resume Next
+  W.Cells.Font.Name = "Arial"
+  W.Cells.Font.Size = 10
+  W.Range(hdr).Font.Bold = True
+  W.Range(hdr).WrapText = True
+  W.Range(inp).Font.Color = RGB(0, 0, 255)
+  W.Range(inp).Interior.Color = RGB(255, 255, 204)
+  W.Range("A1").Font.Bold = True
+End Sub
+
+Sub CS(a As String, lo As Long, hi As Long)
+  On Error Resume Next
+  With W.Range(a).FormatConditions.AddColorScale(3)
+    .ColorScaleCriteria(1).FormatColor.Color = lo
+    .ColorScaleCriteria(2).FormatColor.Color = _
+      RGB(255, 235, 132)
+    .ColorScaleCriteria(3).FormatColor.Color = hi
+  End With
+End Sub
+
+Sub Boxes(c As Long)
+  Dim i As Long, j As Long
+  On Error Resume Next
+  For i = 12 To GR Step 5
+    For j = c To c + 20 Step 5
+      W.Cells(i, j).Resize(5, 5).BorderAround _
+        xlContinuous, xlMedium
+    Next j
+  Next i
+End Sub
+
+' Sets every payoff date to full maturity and every
+' debt yield to in-place. Overwrites the blue inputs.
+Sub ResetInputs()
+  Dim s As Variant, i As Long
+  For Each s In Array("Facility1", _
+      "Facility2", "Other")
+    With Worksheets(s)
+      For i = 11 To 25
+        If .Cells(i, 2).Text <> "" Then
+          .Cells(i, 16).Value = .Cells(i, 11).Value
+          .Cells(i, 17).Value = .Cells(i, 14).Value
+        End If
+      Next i
+    End With
+  Next s
+End Sub
+
+Sub DoTape()
+  Set W = Worksheets("Tape")
+  P "A1", 27524, "Data tape: pulled from the DataModel sheet"
+  P "A2", 14854, _
+    "Row 4 (blue): the DataModel column header for each f" & _
+    "ield. DataModel: headers in row 1, one row per loan."
+  P "A3:N3", 39185, _
+    "DM row|Loan|Balance|Advance rate|Loan spread (" & _
+    "bps)|Loan floor|Repo spread (bps)|Repo floor||" & _
+    "Lockout end|Full maturity|In-place NOI|Facility|Key"
+  P "A4:M4", 63813, _
+    "DataModel column:|loan|loan_balance|" & _
+    "repo_adv_rate|loan_spread_bps|loan_index_fl|" & _
+    "repo_spread_bps|repo_index_fl||lockout_end_sale|" & _
+    "loan_mat_full|noi_in_pl|facility"
+  P "A5:A54", 9880, "=ROW()-4"
+  P "B5:B54", 350, _
+    "=IFERROR(INDEX(DataModel!$A$2:$AZ$201,$A5," & _
+    "MATCH(B$4,DataModel!$A$1:$AZ$1,0))&~~,~~)"
+  P "C5:L54", 17353, _
+    "=IF($B5=~~,~~,IFERROR(INDEX(DataModel!$A$2:$AZ$201," & _
+    "$A5,MATCH(C$4,DataModel!$A$1:$AZ$1,0)),~~))"
+  P "M5:M54", 12660, _
+    "=IFERROR(INDEX(DataModel!$A$2:$AZ$201,$A5," & _
+    "MATCH(M$4,DataModel!$A$1:$AZ$1,0))&~~,~~)"
+  P "N5:N54", 3602, _
+    "=IF($M5=~~,~~,$M5&~/~&COUNTIF($M$5:$M5,$M5))"
+  Fm "C5:C54,L5:L54", "#,##0"
+  Fm "D5:D54", "0.0%"
+  Fm "F5:F54,H5:H54", "0.00%"
+  Fm "J5:K54", "m/d/yyyy"
+  Look "B4:M4", _
+    "A3:N3"
+  W.Columns("A:N").ColumnWidth = 15
+End Sub
+
+Sub DoSofr()
+  Set W = Worksheets("SOFR")
+  P "A1:C1", 50785, _
+    "Reset date (paste)|1M Term SOFR (paste)|Date used"
+  P "C2:C400", 4871, _
+    "=IF(A2=~~,~~,IF(ISNUMBER(A2),A2,DATEVALUE(A2)))"
+  Fm "C2:C400", "m/d/yyyy"
+  Fm "B2:B400", "0.0000%"
+  Look "A2:B400", _
+    "A1:C1"
+  W.Columns("A:C").ColumnWidth = 18
+End Sub
+
+Sub DoFund()
+  Set W = Worksheets("Fund")
+  P "A1", 37010, "Fund summary: custom case (dollars)"
+  P "A3:A4", 63221, "Analysis date|First payment date"
+  P "B3", 55716, "=DATE(2026,11,30)"
+  P "B4", 4951, "=DATE(2026,12,9)"
+  P "A7:E7", 40749, "|Fund|Facility1|Facility2|Other"
+  P "A8:A13", 7130, _
+    "Equity at analysis date|IRR|" & _
+    "IRR without acceleration|IRR drag from a" & _
+    "cceleration (bps)|Acceleration posted|Input checks"
+  P "C8:C13", 54564, "=Facility1!B4"
+  P "D8:D13", 60650, "=Facility2!B4"
+  P "E8:E13", 34800, "=Other!B4"
+  P "B8", 1519, "=SUM(C8:E8)"
+  P "B9", 57526, "=IFERROR(XIRR(E39:E123,A39:A123),~n/a~)"
+  P "B10", 16257, "=IFERROR(XIRR(F39:F123,A39:A123),~n/a~)"
+  P "B11", 20921, "=IFERROR((B10-B9)*10000,~n/a~)"
+  P "B12", 37202, "=SUM(C12:E12)"
+  P "B13", 36551, _
+    "=IF(COUNTIF(C13:E13,~OK~)=3,~OK~,~CHECK INPUTS~)"
+  P "A38:F38", 4067, _
+    "Date|Period start|Days|SOFR|Fund cash flow|" & _
+    "Fund cash flow without acceleration"
+  P "A39", 12604, "=B3"
+  P "A40", 12797, "=B4"
+  P "A41:A123", 31615, "=EDATE(A40,1)"
+  P "B40:B123", 2362, "=A39"
+  P "C40:C123", 15801, "=A40-B40"
+  P "D40:D123", 38775, _
+    "=LOOKUP(B40,SOFR!$C$2:$C$400,SOFR!$B$2:$B$400)"
+  P "E39:E123", 36638, _
+    "=Facility1!H39+Facility2!H39+Other!H39"
+  P "F39:F123", 29774, _
+    "=Facility1!J39+Facility2!J39+Other!J39"
+  Fm "B3:B4,A39:B123", "m/d/yyyy"
+  Fm "B8:E8,B12:E12,E39:F123", "#,##0"
+  Fm "B9:E10", "0.00%"
+  Fm "B11:E11", "0.0"
+  Fm "D40:D123", "0.0000%"
+  Look "B3:B4", _
+    "A7:E7,A38:F38"
+  W.Columns("A:A").ColumnWidth = 34
+  W.Columns("B:F").ColumnWidth = 16
+End Sub
+
+Sub Fac(nm As String, lab As String, n As Long, _
+    pct As String, thr As String)
+  Set W = Worksheets(nm)
+  LR = 39 + 5 ^ n
+  P "A1", 41748, _
+    "Repo facility: custom case (" & _
+    "dollars). Blue cells are inputs."
+  P "A3:A9", 55976, _
+    "Facility label (as on Tape)|Equity at analysis date|" & _
+    "IRR|IRR without acceleration|IRR drag from accele" & _
+    "ration (bps)|Acceleration posted|Input checks"
+  P "B4", 15829, "=SUM(C11:C25)-SUM(M11:M25)"
+  P "B5", 10342, "=IFERROR(XIRR(H39:H123,A39:A123),~n/a~)"
+  P "B6", 12359, "=IFERROR(XIRR(J39:J123,A39:A123),~n/a~)"
+  P "B7", 2050, "=IFERROR((B6-B5)*10000,~n/a~)"
+  P "B8", 23485, "=SUM(N31:N35)"
+  P "B9", 19880, _
+    "=IF(SUMPRODUCT((R11:R25<>~~)*(" & _
+    "R11:R25<>~OK~))=0,~OK~,~CHECK INPUTS~)"
+  P "D3:D8", 5157, _
+    "DY shift step (bps)|Sensitivity case (keep at 0)|" & _
+    "Rank from last payoff|Loan|Input DY|DY shift applied"
+  P "E3", 9609, "50"
+  P "E4", 2448, "0"
+  P "G3", 53977, "Loans flexed"
+  P "E5:H5", 34789, "1|2|3|4"
+  P "E6:H6", 58123, _
+    "=IFERROR(INDEX($B$11:$B$25," & _
+    "MATCH(E5,$S$11:$S$25,0)),~~)"
+  P "E7:H7", 54130, _
+    "=IFERROR(INDEX($Q$11:$Q$25," & _
+    "MATCH(E5,$S$11:$S$25,0)),~~)"
+  P "E8:H8", 48180, _
+    "=IF(OR($E$4=0,E5>$H$3),0,(MOD(INT((" & _
+    "$E$4-1)/5^(E5-1)),5)-2)*$E$3/10000)"
+  P "A10:U10", 24252, _
+    "Tape row|Loan|Balance|Advance rate|Loan spread (" & _
+    "bps)|Loan floor|Repo spread (bps)|Repo floor||" & _
+    "Lockout end|Full maturity|In-place NOI|" & _
+    "Purchase Price|In-place DY||INPUT: payoff date|" & _
+    "INPUT: DY at payoff|Check|Rank from last|DY used|" & _
+    "NOI used"
+  P "A11:A25", 36290, _
+    "=IFERROR(MATCH($B$3&~/~&(ROW(" & _
+    ")-10),Tape!$N$5:$N$54,0),~~)"
+  P "B11:B25", 27659, _
+    "=IF($A11=~~,~~,INDEX(Tape!B$5:B$54,$A11))"
+  P "C11:H25", 60072, _
+    "=IF($A11=~~,0,N(INDEX(Tape!C$5:C$54,$A11)))"
+  P "J11:L25", 9621, _
+    "=IF($A11=~~,0,N(INDEX(Tape!J$5:J$54,$A11)))"
+  P "M11:M25", 54523, "=C11*D11"
+  P "N11:N25", 18794, "=IF(M11>0,L11/M11,0)"
+  P "R11:R25", 37855, _
+    "=IF(B11=~~,~~,IF(C11<=0,~No balance~,IF(ISNA(" & _
+    "MATCH(P11,Fund!$A$40:$A$123,0))," & _
+    "~Not a payment date~,IF(P11<J11," & _
+    "~Before lockout end~,IF(P11>K11," & _
+    "~After full maturity~,~OK~)))))"
+  P "S11:S25", 19700, _
+    "=IF(B11=~~,~~,COUNTIFS($P$11:$P$25," & _
+    "~>~&P11)+COUNTIFS($P$11:P11,P11))"
+  P "T11:T25", 17528, _
+    "=IF(B11=~~,0,Q11+IF(S11<=4,INDEX($E$8:$H$8,S11),0))"
+  P "U11:U25", 64348, "=T11*M11"
+  P "A28", 37490, _
+    "Acceleration waterfall. Fixed % an" & _
+    "d DY floor are inputs (0 = no test)."
+  P "A29:R29", 5897, _
+    "Assets remaining|Fixed %|DY floor|Event date|" & _
+    "Active|Loan repurchased (first if several)|" & _
+    "PP repurchased|PP remaining||NOI remaining|" & _
+    "DY before|Fixed amount|DY cure amount|" & _
+    "Acceleration posted||Scale after|DY after|" & _
+    "Binding test"
+  P "A30", 59168, "Start"
+  P "D30", 45184, "0"
+  P "P30", 9551, "1"
+  P "A31:A35", 8898, "5|4|3|2|1"
+  P "D31:D35", 4619, "=IFERROR(LARGE($P$11:$P$25,A31+1),0)"
+  P "E31:E35", 46834, _
+    "=IF(AND(D31>0,COUNTIFS($P$11:$P$25," & _
+    "~>~&D31)=A31,B31+C31>0),1,0)"
+  P "F31:F35", 45123, _
+    "=IF(E31=1,INDEX($B$11:$B$25," & _
+    "MATCH(D31,$P$11:$P$25,0)),~~)"
+  P "G31:G35", 54077, _
+    "=E31*P30*SUMIFS($M$11:$M$25,$P$11:$P$25,D31)"
+  P "H31:H35", 43700, _
+    "=E31*P30*SUMIFS($M$11:$M$25,$P$11:$P$25,~>~&D31)"
+  P "J31:J35", 2323, _
+    "=E31*SUMIFS($U$11:$U$25,$P$11:$P$25,~>~&D31)"
+  P "K31:K35", 61890, "=IF(H31>0,J31/H31,0)"
+  P "L31:L35", 51142, "=B31*G31"
+  P "M31:M35", 50384, "=IF(C31>0,MAX(0,H31-J31/C31),0)"
+  P "N31:N35", 16747, "=MIN(MAX(L31,M31),H31)"
+  P "P31:P35", 45219, "=P30*(1-IF(H31>0,N31/H31,0))"
+  P "Q31:Q35", 32913, "=IF(H31-N31>0.005,J31/(H31-N31),0)"
+  P "R31:R35", 7330, _
+    "=IF(N31<=0,~~,IF(M31>L31,~Debt yield~,~Fixed %~))"
+  P "A37", 35734, "Monthly cash flows"
+  P "A38:K38", 3819, _
+    "Date|Loan interest|Repo interest before accel" & _
+    "eration|Loan principal|Repo principal befor" & _
+    "e acceleration|Scale (share of repo still owed)" & _
+    "|Acceleration posted|Net cash flow||" & _
+    "Net cash flow without acceleration|Repo balance (" & _
+    "end)"
+  P "A39:A123", 7916, "=Fund!A39"
+  P "H39", 64565, "=-B4"
+  P "J39", 42516, "=-B4"
+  P "K39", 14908, "=SUM(M11:M25)"
+  P "B40:B123", 47471, _
+    "=SUMPRODUCT(($P$11:$P$25>=$A40)*$C$11:$C$25*(" & _
+    "$F$11:$F$25+(Fund!$D40-$F$11:$F$25)*(" & _
+    "Fund!$D40>$F$11:$F$25)+$E$11:$E$25/10000))*" & _
+    "Fund!$C40/360"
+  P "C40:C123", 15788, _
+    "=SUMPRODUCT(($P$11:$P$25>=$A40)*$M$11:$M$25*(" & _
+    "$H$11:$H$25+(Fund!$D40-$H$11:$H$25)*(" & _
+    "Fund!$D40>$H$11:$H$25)+$G$11:$G$25/10000))*" & _
+    "Fund!$C40/360"
+  P "D40:D123", 26829, "=SUMIFS($C$11:$C$25,$P$11:$P$25,$A40)"
+  P "E40:E123", 46925, "=SUMIFS($M$11:$M$25,$P$11:$P$25,$A40)"
+  P "F40:F123", 11608, _
+    "=LOOKUP($A40-1,$D$30:$D$35,$P$30:$P$35)"
+  P "G40:G123", 43438, "=SUMIFS($N$31:$N$35,$D$31:$D$35,$A40)"
+  P "H40:H123", 24694, "=B40-F40*C40+D40-F40*E40-G40"
+  P "J40:J123", 1563, "=B40-C40+D40-E40"
+  P "K40:K123", 57507, _
+    "=LOOKUP($A40,$D$30:$D$35,$P$30:$P$35)*" & _
+    "SUMIFS($M$11:$M$25,$P$11:$P$25,~>~&$A40)"
+  P "B31:B35", 0, pct
+  P "C31:C35", 0, thr
+  W.Range("B3").Value = lab
+  W.Range("H3").Value = n
+  If n > 0 Then
+    P "W37", 7754, _
+      "Sensitivity cases. W39:Y# is a Dat" & _
+      "a Table with column input cell E4."
+    P "W38:Y38", 24709, "Case|Fund IRR|Acceleration posted"
+    P "X39", 20447, "=Fund!$B$9"
+    P "Y39", 18107, "=$B$8"
+    P "W40:W#", 29513, "=ROW()-39"
+    W.Range("W39:Y" & LR).Table _
+      ColumnInput:=W.Range("E4")
+  End If
+  Fm "B4,B8,C11:C25,L11:M25,U11:U25," & _
+    "G31:H35,J31:J35,L31:N35,B39:K123", _
+    "#,##0;-#,##0;"
+  Fm "B5:B6,E7:H8,F11:F25,H11:H25,N11:N25," & _
+    "Q11:Q25,T11:T25,B31:C35,K31:K35,Q31:Q35", _
+    "0.00%;-0.00%;"
+  Fm "D11:D25", "0.0%;;"
+  Fm "E11:E25,G11:G25", "0;;"
+  Fm "B7", "0.0"
+  Fm "J11:K25,P11:P25,D31:D35,A39:A123", "m/d/yyyy;;"
+  Fm "P30:P35,F40:F123", "0.0000"
+  Fm "X39:X664", "0.000%"
+  Fm "Y39:Y664", "#,##0"
+  Look "B3,E3,P11:Q25,B31:C35", _
+    "A10:U10,A29:R29,A38:K38,W38:Y38,D3:D8,G3"
+  W.Columns("A:A").ColumnWidth = 30
+  W.Columns("B:Y").ColumnWidth = 14
+End Sub
+
+Sub Sens(nm As String, f As String, n As Long)
+  Set W = Worksheets(nm)
+  FT = f
+  GR = 16
+  If n = 4 Then GR = 36
+  P "A1", 54915, _
+    "=@!B3&~: sensitivity to debt yield a" & _
+    "t payoff of the last loans to pay off~"
+  P "A2", 17036, _
+    "Shifts are in bps of Purchase Price debt yield. Th" & _
+    "e centre cell of the centre table is the custom case" & _
+    "."
+  P "A4:D4", 42567, "Axis|Loan|Input DY|Rank from last"
+  P "A5:A8", 9954, _
+    "Down within each table|Across within each table|" & _
+    "Across the tables|Down the tables"
+  P "D5:D8", 58264, "1|2|3|4"
+  P "B5:B8", 27877, _
+    "=IF(D5>@!$H$3,~not flexed~,INDEX(@!$E$6:$H$6,D5))"
+  P "C5:C8", 33523, "=IF(D5>@!$H$3,~~,INDEX(@!$E$7:$H$7,D5))"
+  P "A10:A11", 12990, _
+    "Across the tables (bps)|" & _
+    "Across within each table (bps)"
+  P "B11:C11", 57651, "Down tables|Down in table"
+  P "AD11:AE11", 38631, "Down tables|Down in table"
+  P "D9", 49367, "Fund IRR"
+  P "AF9", 16162, "Acceleration posted by this facility ($M)"
+  P "D10:AB10", 7459, "=(INT((COLUMN()-4)/5)-2)*@!$E$3"
+  P "D11:AB11", 22691, "=(MOD(COLUMN()-4,5)-2)*@!$E$3"
+  P "AF10:BD10", 4660, "=(INT((COLUMN()-32)/5)-2)*@!$E$3"
+  P "AF11:BD11", 40152, "=(MOD(COLUMN()-32,5)-2)*@!$E$3"
+  P "B12:B%", 53064, _
+    "=IF(@!$H$3<4,~~,(INT((ROW()-12)/5)-2)*@!$E$3)"
+  P "C12:C%", 45856, "=(MOD(ROW()-12,5)-2)*@!$E$3"
+  P "AD12:AD%", 10693, _
+    "=IF(@!$H$3<4,~~,(INT((ROW()-12)/5)-2)*@!$E$3)"
+  P "AE12:AE%", 20754, "=(MOD(ROW()-12,5)-2)*@!$E$3"
+  P "D12:AB%", 35966, _
+    "=INDEX(@!$X$40:$X$664,1+MOD(ROW()" & _
+    "-12,5)+5*MOD(COLUMN()-4,5)+25*INT((" & _
+    "COLUMN()-4)/5)+125*INT((ROW()-12)/5))"
+  P "AF12:BD%", 27326, _
+    "=INDEX(@!$Y$40:$Y$664,1+MOD(ROW()-12," & _
+    "5)+5*MOD(COLUMN()-32,5)+25*INT((COLUMN(" & _
+    ")-32)/5)+125*INT((ROW()-12)/5))"
+  Fm "C5:C8", "0.00%"
+  Fm "D12:AB36", "0.000%"
+  Fm "AF12:BD36", "#,##0.0,,"
+  Fm "D10:AB11,AF10:BD11,B12:C36,AD12:AE36", "+0;-0;0"
+  Look "A1", _
+    "A4:D4,B11:C11,AD11:AE11"
+  W.Range("A1").Font.Color = RGB(0, 0, 0)
+  W.Range("A1").Interior.ColorIndex = xlNone
+  W.Range("D9,AF9").Font.Bold = True
+  W.Columns("A:A").ColumnWidth = 30
+  W.Columns("B:BD").ColumnWidth = 7.5
+  CS "D12:AB" & GR, RGB(248, 105, 107), _
+    RGB(99, 190, 123)
+  CS "AF12:BD" & GR, RGB(99, 190, 123), _
+    RGB(248, 105, 107)
+  Boxes 4
+  Boxes 32
+End Sub
